@@ -137,16 +137,9 @@ struct BTreeCore : StorageBase {
 
         while (foundNode.nodeId) {
             const auto &node = foundNode.get();
-            size_t index = node.numItems - 1;
-
-            if (node.numItems > 1) {
-                for (size_t i = 1; i < node.numItems + 1; i++) {
-                    if (i == node.numItems + 1 || newItem < node.items[i].item) {
-                        index = i - 1;
-                        break;
-                    }
-                }
-            }
+            auto it = std::upper_bound(node.items + 1, node.items + node.numItems, newItem,
+                [](const Item &val, const Key &k){ return val < k.item; });
+            size_t index = (it - node.items) - 1;
 
             if (!found && (newItem == node.items[index].item)) found = true;
 
@@ -528,26 +521,50 @@ struct BTreeCore : StorageBase {
         }
     }
 
-    void traverseToOffset(size_t index, const std::function<void(Node &node, size_t index)> &cb, std::function<void(Node &)> customAccum = nullptr) {
+    void traverseToOffset(size_t index, const std::function<void(Node &node, size_t index)> &cb, Accumulator *accum = nullptr) {
         auto rootNodePtr = getNodeRead(getRootNodeId());
         if (!rootNodePtr.exists()) return;
         auto &rootNode = rootNodePtr.get();
 
         if (index > rootNode.accumCount) throw err("out of range");
-        return traverseToOffsetAux(index, rootNode, cb, customAccum);
+        return traverseToOffsetAux(index, rootNode, cb, accum);
     }
 
-    void traverseToOffsetAux(size_t index, Node &node, const std::function<void(Node &node, size_t index)> &cb, std::function<void(Node &)> customAccum) {
+    void traverseToOffsetAux(size_t index, Node &node, const std::function<void(Node &node, size_t index)> &cb, Accumulator *accum) {
+        if (index == node.accumCount) {
+            if (accum) accum->add(node.accum);
+            return;
+        }
+
         if (node.numItems == node.accumCount) {
             cb(node, index);
             return;
         }
 
-        for (size_t i = 0; i < node.numItems; i++) {
-            auto &child = getNodeRead(node.items[i].nodeId).get();
-            if (index < child.accumCount) return traverseToOffsetAux(index, child, cb, customAccum);
-            index -= child.accumCount;
-            if (customAccum) customAccum(child);
+        if (index > node.accumCount / 2) {
+            size_t fromRight = node.accumCount - index;
+            Accumulator rightSum;
+            if (accum) rightSum.setToZero();
+
+            for (size_t i = node.numItems; i-- > 0; ) {
+                auto &child = getNodeRead(node.items[i].nodeId).get();
+                if (accum) rightSum.add(child.accum);
+                if (fromRight <= child.accumCount) {
+                    if (accum) {
+                        accum->add(node.accum);
+                        accum->sub(rightSum);
+                    }
+                    return traverseToOffsetAux(child.accumCount - fromRight, child, cb, accum);
+                }
+                fromRight -= child.accumCount;
+            }
+        } else {
+            for (size_t i = 0; i < node.numItems; i++) {
+                auto &child = getNodeRead(node.items[i].nodeId).get();
+                if (index < child.accumCount) return traverseToOffsetAux(index, child, cb, accum);
+                index -= child.accumCount;
+                if (accum) accum->add(child.accum);
+            }
         }
     }
 
@@ -576,6 +593,7 @@ struct BTreeCore : StorageBase {
         checkBounds(begin, end);
 
         size_t num = end - begin;
+        if (num == 0) return;
 
         traverseToOffset(begin, [&](Node &node, size_t index){
             Node *currNode = &node;
@@ -592,6 +610,7 @@ struct BTreeCore : StorageBase {
 
     size_t findLowerBound(size_t begin, size_t end, const Bound &value) {
         checkBounds(begin, end);
+        if (begin == end) return end;
 
         auto rootNodePtr = getNodeRead(getRootNodeId());
         if (!rootNodePtr.exists()) return end;
@@ -601,20 +620,29 @@ struct BTreeCore : StorageBase {
     }
 
     size_t findLowerBoundAux(const Bound &value, NodePtr nodePtr, uint64_t numToLeft) {
-        if (!nodePtr.exists()) return numToLeft + 1;
-
         Node &node = nodePtr.get();
 
-        for (size_t i = 1; i < node.numItems; i++) {
-            if (value.item <= node.items[i].item) {
-                return findLowerBoundAux(value, getNodeRead(node.items[i - 1].nodeId), numToLeft);
-            } else {
-                if (node.items[i - 1].nodeId) numToLeft += getNodeRead(node.items[i - 1].nodeId).get().accumCount;
-                else numToLeft++;
+        auto it = std::lower_bound(node.items + 1, node.items + node.numItems, value.item,
+            [](const Key &k, const Item &v){ return k.item < v; });
+        size_t idx = (it - node.items) - 1;
+
+        if (node.items[0].nodeId == 0) {
+            return numToLeft + idx + 1;
+        }
+
+        NodePtr childPtr = getNodeRead(node.items[idx].nodeId);
+        if (idx <= node.numItems / 2) {
+            for (size_t i = 0; i < idx; i++) {
+                numToLeft += getNodeRead(node.items[i].nodeId).get().accumCount;
+            }
+        } else {
+            numToLeft += node.accumCount - childPtr.get().accumCount;
+            for (size_t i = idx + 1; i < node.numItems; i++) {
+                numToLeft -= getNodeRead(node.items[i].nodeId).get().accumCount;
             }
         }
 
-        return findLowerBoundAux(value, getNodeRead(node.items[node.numItems - 1].nodeId), numToLeft);
+        return findLowerBoundAux(value, childPtr, numToLeft);
     }
 
     Fingerprint fingerprint(size_t begin, size_t end) {
@@ -623,12 +651,11 @@ struct BTreeCore : StorageBase {
         auto getAccumLeftOf = [&](size_t index) {
             Accumulator accum;
             accum.setToZero();
+            if (index == 0) return accum;
 
-            traverseToOffset(index, [&](Node &node, size_t index){
-                for (size_t i = 0; i < index; i++) accum.add(node.items[i].item);
-            }, [&](Node &node){
-                accum.add(node.accum);
-            });
+            traverseToOffset(index, [&](Node &node, size_t idx){
+                for (size_t i = 0; i < idx; i++) accum.add(node.items[i].item);
+            }, &accum);
 
             return accum;
         };

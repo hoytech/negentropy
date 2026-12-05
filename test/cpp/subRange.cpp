@@ -159,6 +159,10 @@ int main() {
     testSync<negentropy::storage::Vector>(true, false);
     testSync<negentropy::storage::Vector>(false, true);
 
+    testSync<negentropy::storage::BTreeMem>(false, false);
+    testSync<negentropy::storage::BTreeMem>(true, false);
+    testSync<negentropy::storage::BTreeMem>(false, true);
+
     std::cout << "OK" << std::endl;
 
     return 0;
