@@ -62,6 +62,12 @@ void testSubRange() {
     }
 
     {
+        auto lb = subRange.findLowerBound(0, subRange.size(), negentropy::Bound(300));
+        auto lb2 = vecSmall.findLowerBound(0, vecSmall.size(), negentropy::Bound(300));
+        if (lb != lb2) throw hoytech::error("findLowerBound mismatch");
+    }
+
+    {
         auto lb = subRange.findLowerBound(0, subRange.size(), negentropy::Bound(5000));
         auto lb2 = vecSmall.findLowerBound(0, vecSmall.size(), negentropy::Bound(5000));
         if (lb != lb2) throw hoytech::error("findLowerBound mismatch");

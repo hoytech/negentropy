@@ -597,7 +597,7 @@ struct BTreeCore : StorageBase {
         if (!rootNodePtr.exists()) return end;
         auto &rootNode = rootNodePtr.get();
         if (value.item <= rootNode.items[0].item) return begin;
-        return std::min(findLowerBoundAux(value, rootNodePtr, 0), end);
+        return std::clamp(findLowerBoundAux(value, rootNodePtr, 0), begin, end);
     }
 
     size_t findLowerBoundAux(const Bound &value, NodePtr nodePtr, uint64_t numToLeft) {
