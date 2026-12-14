@@ -36,6 +36,8 @@ my $prob3 = $ENV{P3} // 98;
 }
 
 
+my $baseTs = $ENV{BASE_TS} // 1677970534;
+
 my $numSegs = $ENV{NUM_SEGS} // 50000;
 my $recsPerSeg = $ENV{RECS_PER_SEG} // 50;
 
@@ -86,7 +88,7 @@ if ($ENV{SET1} && $ENV{SET2}) {
         my $modeRnd = rand();
 
         for (1..$num) {
-            my $created = 1677970534 + $curr++;
+            my $created = $baseTs + $curr++;
             my $id = $stgen->get;
 
             if ($modeRnd < $prob1) {
@@ -107,7 +109,7 @@ if ($ENV{SET1} && $ENV{SET2}) {
     my $num = $minRecs + rnd($maxRecs - $minRecs);
 
     for (1..$num) {
-        my $created = 1677970534 + rnd($num);
+        my $created = $baseTs + rnd($num);
         my $id = $stgen->get;
 
         my $modeRnd = rand();
